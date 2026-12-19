@@ -11,8 +11,13 @@ dependencies = [
     "respx>=0.23.1",
 ]
 
-[tool.ruff]
-line-length = 100
+[tool.uv]
+no-binary-package = ["pydantic-core"]
+
+[tool.basedpyright]
+venvPath = "."
+venv = ".venv"
+
 
 [dependency-groups]
 dev = [
@@ -20,6 +25,9 @@ dev = [
     "ruff",
     "basedpyright",
 ]
+
+[tool.ruff]
+line-length = 100
 
 [tool.ruff.lint]
 select = [
