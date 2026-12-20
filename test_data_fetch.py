@@ -10,7 +10,9 @@ import respx
 
 from fetch_parse import (
     RegionOrders,
+    RetryError,
     fetch_region_orders,
+    getAttempts,
     parse_region_orders,
     region_orders_adapter,
 )
@@ -108,7 +110,9 @@ def mock_header() -> dict[str, str]:
 
 @pytest.fixture
 def region_order_routes(
-    region_orders_1: str, region_orders_2: str, mock_header: dict[str, str]
+    region_orders_1: str,
+    region_orders_2: str,
+    mock_header: dict[str, str],
 ) -> tuple[respx.Route, respx.Route]:
     """Return mocked routes for regional market orders."""
     url_1 = f"https://esi.evetech.net/markets/{REGION_ID}/orders?page=1"
@@ -133,14 +137,11 @@ def region_order_routes(
 
 @respx.mock
 def test_fetch_region_order_data(
-    region_orders_1: str, region_orders_2: str, region_order_routes: tuple[respx.Route, respx.Route]
+    region_orders_1: str,
+    region_orders_2: str,
+    region_order_routes: tuple[respx.Route, respx.Route],
 ):
     """Test fetch_region_orders()."""
-    # system: str = "Jita"
-    # system_id: int = 30000142
-    # region: str = "The Forge"
-    # IDs can be fetched from https://developers.eveonline.com/api-explorer#/operations/PostUniverseIds
-    # Region orders can be fetched from https://developers.eveonline.com/api-explorer#/operations/PostUniverseIds
     route_1, route_2 = region_order_routes
 
     results = fetch_region_orders(REGION_ID)
@@ -174,7 +175,10 @@ def test_parse_region_order_data(
     assert result == region_orders
 
 
-def test_saved_data(region_orders_1: str, region_orders_2: str):
+def test_saved_data(
+    region_orders_1: str,
+    region_orders_2: str,
+):
     """Test data can be saved and loaded."""
     region_orders: RegionOrders = region_orders_adapter.validate_json(
         region_orders_1
@@ -186,3 +190,61 @@ def test_saved_data(region_orders_1: str, region_orders_2: str):
     assert exists(file_path)
     assert file_path.stat().st_size > 0
     assert load_region_orders(file_path) == region_orders
+
+
+@respx.mock
+def test_get_attempts_successful(
+    region_orders_1: str,
+    region_order_routes: tuple[respx.Route, respx.Route],
+):
+    """Test the getAttempts function on a successful fetch."""
+    url_1: str = f"https://esi.evetech.net/markets/{REGION_ID}/orders?page=1"
+    route_1 = region_order_routes[0]
+    response_1 = getAttempts(url_1)
+
+    assert route_1.called
+    assert region_orders_adapter.validate_json(
+        region_orders_1
+    ) == region_orders_adapter.validate_json(response_1.text)
+
+
+@respx.mock
+def test_get_attempts_bad_route():
+    """Test behavior of that getAttempts on an HTTP 404."""
+    url_1: str = f"https://esi.evetech.net/markets/{REGION_ID}/orders?page=1"
+    route_1 = respx.get(url_1).mock(return_value=httpx.Response(404))
+    try:
+        _ = getAttempts(url_1)
+    except RetryError:
+        assert True
+    assert route_1.called
+
+
+@respx.mock
+def test_get_attempts_route_bad_then_good(mock_header: dict[str, str], region_orders_1: str):
+    """Test behavior of that getAttempts on an HTTP 404."""
+
+    def bad_then_good_route(_request: httpx.Request, route: respx.Route):
+        """Create the behavior of returning a 404 on first try, then a good response on retries."""
+        if route.call_count == 0:
+            return httpx.Response(404)
+        else:
+            return httpx.Response(
+                200,
+                headers=mock_header,
+                content=gzip.compress(region_orders_1.encode("UTF-8")),
+            )
+
+    # Static successful try value
+    successful_try = 2
+    url_1: str = f"https://esi.evetech.net/markets/{REGION_ID}/orders?page=1"
+    route_1 = respx.get(url_1).mock(side_effect=bad_then_good_route)
+    try:
+        response = getAttempts(url_1)
+    except RetryError:
+        assert False
+    assert route_1.called
+    assert route_1.call_count == successful_try
+    assert region_orders_adapter.validate_json(
+        response.text
+    ) == region_orders_adapter.validate_json(region_orders_1)

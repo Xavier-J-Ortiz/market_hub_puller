@@ -6,11 +6,11 @@ from fetch_parse import fetch_region_orders, parse_region_orders
 from save_compress import save_region_orders
 
 MARKETS = {
-    # "The Forge": 10000002,
-    # "Domain": 10000043,
-    # "Heimatar": 10000030,
+    "The Forge": 10000002,
+    "Domain": 10000043,
+    "Heimatar": 10000030,
     "Sinq Laison": 10000032,
-    "Metropoiis": 10000042,
+    "Metropolis": 10000042,
 }
 
 
