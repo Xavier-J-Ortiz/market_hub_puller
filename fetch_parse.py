@@ -6,6 +6,12 @@ This module targets specific endpoints to retrieve data for the application.
 import httpx
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+MAX_RETRIES = 3
+
+
+class RetryError(Exception):
+    """Raised when an operation has exceeded it's retry limit."""
+
 
 class OrderData(BaseModel):
     """represent an order within the array that is returned from a successful https://developers.eveonline.com/api-explorer#/operations/PostUniverseIds."""
@@ -34,14 +40,35 @@ def fetch_region_orders(region_id: int) -> list[httpx.Response]:
     requests: list[httpx.Response] = []
     page = 1
     url = f"https://esi.evetech.net/markets/{region_id}/orders?page={page}"
-    request: httpx.Response = httpx.get(url)
-    requests.append(request)
+    request: httpx.Response = getAttempts(url)
     pages = int(request.headers["x-pages"])
-    for p in range(2, pages + 1):
-        url = f"https://esi.evetech.net/markets/{region_id}/orders?page={p}"
-        request = httpx.get(url)
+    requests.append(request)
+    for page in range(2, pages + 1):
+        url = f"https://esi.evetech.net/markets/{region_id}/orders?page={page}"
+        request = getAttempts(url)
         requests.append(request)
     return requests
+
+
+def getAttempts(url: str) -> httpx.Response:
+    """Attempt and retries to fetch url data."""
+    retries: int = MAX_RETRIES
+    while retries != 0:
+        try:
+            request: httpx.Response = httpx.get(url)
+            _ = request.raise_for_status()
+            if retries != MAX_RETRIES:
+                print(f"Retry {retries} was successful.\n")
+            return request
+        except httpx.HTTPStatusError as error:
+            retries -= 1
+            print(
+                f"An http {error.response.status_code} error occurred on url: {error}\n on url "
+                + f"{error.request.url}.\n"
+                + f"These are the headers: {error.response.headers}.\n"
+                + f"There are {retries} retries left.\n"
+            )
+    raise RetryError(f"Retries exceeded while attempting to reach {url}.")
 
 
 def parse_region_orders(
