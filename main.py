@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from fetch_parse import fetch_region_orders
-from sql_save import create_region_order_sql_table
+from sql_save import add_names_to_database, create_region_order_sql_table, get_unique_item_ids
 
 MARKETS = {
     "The Forge": 10000002,
@@ -16,16 +16,20 @@ MARKETS = {
 
 def main():
     """Fetch regional market orders and screen for arbitrage opportunities."""
-    file_location = "./saved_data/"
-    Path(file_location).mkdir(exist_ok=True)
-    for market, id in MARKETS.items():
-        region_order_responses = fetch_region_orders(id)
+    db_location: str = "./saved_data/"
+    db_file_name: str = "region_orders.db"
+    Path(db_location).mkdir(exist_ok=True)
+    db_path: Path = Path(f"{db_location}{db_file_name}")
+    for market_name, market_id in MARKETS.items():
+        region_order_responses = fetch_region_orders(market_id)
         print(
-            f"{market} orders have been downloaded from the interwebs."
+            f"{market_name} orders have been downloaded from the interwebs."
             + " Inserting into to region order database next."
         )
-        create_region_order_sql_table(region_order_responses, market, file_location)
-        print(f"{market} orders table have inserted into the region orders database.")
+        create_region_order_sql_table(region_order_responses, market_name, db_path)
+        print(f"{market_name} orders table have inserted into the region orders database.")
+    unique_item_ids = get_unique_item_ids(db_path)
+    add_names_to_database(unique_item_ids, db_path)
 
 
 if __name__ == "__main__":

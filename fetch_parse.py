@@ -3,6 +3,8 @@
 This module targets specific endpoints to retrieve data for the application.
 """
 
+import json
+
 import httpx
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -35,16 +37,16 @@ type RegionOrders = list[OrderData]
 region_orders_adapter = TypeAdapter(RegionOrders)
 
 
-def fetch_region_orders(region_id: int) -> list[httpx.Response]:
+def fetch_region_orders(market_id: int) -> list[httpx.Response]:
     """Fetch json string from the regional market API."""
     region_orders_responses: list[httpx.Response] = []
     page = 1
-    url = f"https://esi.evetech.net/markets/{region_id}/orders?page={page}"
+    url = f"https://esi.evetech.net/markets/{market_id}/orders?page={page}"
     response: httpx.Response = getAttempts(url)
     pages = int(response.headers["x-pages"])
     region_orders_responses.append(response)
     for page in range(2, pages + 1):
-        url = f"https://esi.evetech.net/markets/{region_id}/orders?page={page}"
+        url = f"https://esi.evetech.net/markets/{market_id}/orders?page={page}"
         response = getAttempts(url)
         region_orders_responses.append(response)
     return region_orders_responses
@@ -58,7 +60,7 @@ def getAttempts(url: str) -> httpx.Response:
             request: httpx.Response = httpx.get(url)
             _ = request.raise_for_status()
             if retries != MAX_RETRIES:
-                print(f"Retry {retries} was successful.\n")
+                print(f"Retry {3 - retries} was successful.\n")
             return request
         except httpx.HTTPStatusError as error:
             retries -= 1
@@ -88,3 +90,63 @@ def parse_region_orders(
     except ValidationError as e:
         print("Invalid data received:", e.json())
     return answer
+
+
+class UniverseIdNameCategory(BaseModel):
+    """A row of `Get names and categories for a set of IDs` https://developers.eveonline.com/api-explorer#/operations/PostUniverseNames."""
+
+    id: int
+    name: str
+    category: str
+
+
+type UniverseIdsNamesCategories = list[UniverseIdNameCategory]
+uincs_adapter = TypeAdapter(UniverseIdsNamesCategories)
+
+
+def getNames(item_ids: list[int]) -> UniverseIdsNamesCategories:
+    """Get names for every item within a list of strings."""
+    # TODO: should we save these in a db as well? should we save it as the end point's full output
+    # for `get names and categories for a set of IDs`? or should we save it as just `name` and
+    # `type_id`?
+    MAX_CHUNK_LENGTH = 1000
+    url_post = "https://esi.evetech.net/universe/names"
+    chunk: list[int] = []
+    chunks_item_ids: list[list[int]] = []
+    for id in item_ids:
+        if len(chunk) == MAX_CHUNK_LENGTH:
+            chunks_item_ids.append(chunk)
+            chunk = []
+            chunk.append(id)
+        else:
+            chunk.append(id)
+    if len(chunk) != 0:
+        chunks_item_ids.append(chunk)
+    names: UniverseIdsNamesCategories = []
+    retries: int = 3
+    for chunk in chunks_item_ids:
+        try:
+            request: httpx.Response = httpx.post(
+                url_post, headers={"Content-Type": "application/json"}, content=json.dumps(chunk)
+            )
+            _ = request.raise_for_status()
+            if retries != MAX_RETRIES:
+                print(f"Retry {3 - retries} was successful.\n")
+            names = names + uincs_adapter.validate_json(request.text)
+        except httpx.HTTPStatusError as error:
+            retries -= 1
+            print(
+                f"An http status {error.response.status_code} error occurred on url: {error}\n "
+                + f"on url {error.request.url}.\n"
+                + f"These are the response headers: {error.response.headers}.\n"
+                + f"There are {retries} retries left.\n"
+            )
+        except httpx.HTTPError as error:
+            retries -= 1
+            print(
+                f"A general http error has occurred: {error}"
+                + f"There are {retries} retries left.\n"
+            )
+        if retries == 0:
+            raise RetryError(f"Retries exceeded while attempting to reach {url_post}.")
+    return names
